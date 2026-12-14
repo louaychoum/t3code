@@ -44,6 +44,7 @@ import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
+import { registerThreadCompactAction } from "./chat/activeThreadCompaction";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
@@ -168,7 +169,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -408,6 +409,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
+  COMPACT_COMMAND_PATTERN,
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
   keptProviderTurns,
@@ -594,6 +596,7 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
+  const hiddenThread = use(HiddenThreadContext);
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -836,6 +839,12 @@ export default function ChatView(props: ChatViewProps) {
   const composerHasNonPromptContent = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  });
+  const composerHasCompactAndSendDraft = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft
+      ? composerDraftHasUserContent(draft) && !COMPACT_COMMAND_PATTERN.test(draft.prompt)
+      : false;
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
@@ -3455,6 +3464,17 @@ export default function ChatView(props: ChatViewProps) {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
+  const canCompactAndSend =
+    !compactDisabled &&
+    !freshSessionPending &&
+    pendingHandoff === null &&
+    multipleModelSelections === null &&
+    !queuedRunEdit.isEditing;
+  const onCompactAndSend = () => {
+    if (!canCompactAndSend || !composerHasCompactAndSendDraft) return;
+    composerRef.current?.compactAndSend();
+  };
+  const onCompactAndSendStable = useStableCallback(onCompactAndSend);
 
   const {
     getModelDisabledReason,
@@ -3602,6 +3622,11 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the active thread's compact action with the command palette
+  useEffect(() => {
+    if (compactDisabled || activeThreadKey === null || hiddenThread) return;
+    return registerThreadCompactAction(activeThreadKey, onComposerCompactContextStable);
+  }, [activeThreadKey, compactDisabled, hiddenThread, onComposerCompactContextStable]);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
   const readPromptHistoryStable = useStableCallback(readPromptHistory);
   // Read from the projection the footer renders, so the scroll below sees the new message.
@@ -4444,6 +4469,7 @@ export default function ChatView(props: ChatViewProps) {
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}
+                                canCompactAndSend={canCompactAndSend}
                                 resolvedTheme={resolvedTheme}
                                 settings={settings}
                                 keybindings={keybindings}
@@ -4697,6 +4723,16 @@ export default function ChatView(props: ChatViewProps) {
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
                   }}
+                  contextCompaction={
+                    !compactDisabled
+                      ? {
+                          onCompactNow: onComposerCompactContextStable,
+                          ...(canCompactAndSend && composerHasCompactAndSendDraft
+                            ? { onCompactAndSend: onCompactAndSendStable }
+                            : {}),
+                        }
+                      : undefined
+                  }
                   taskList={detailsTaskList}
                 />
 

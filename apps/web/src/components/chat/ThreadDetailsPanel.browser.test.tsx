@@ -13,6 +13,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import {
+  __resetClientSettingsPersistenceForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -271,6 +275,8 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  contextWindow = null,
+  contextCompaction,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -282,6 +288,16 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  contextWindow?: {
+    readonly usedTokens: number;
+    readonly maxTokens: number;
+    readonly usedPercentage: number;
+    readonly updatedAt: string;
+  } | null;
+  contextCompaction?: {
+    readonly onCompactNow: () => void;
+    readonly onCompactAndSend?: (() => void) | undefined;
+  };
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -338,7 +354,16 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
+        usage={
+          {
+            providerInstanceId: null,
+            model: null,
+            providers: [],
+            sources: { byInstanceId: {}, pools: [] },
+            contextWindow,
+          } as never
+        }
+        contextCompaction={contextCompaction}
         taskList={null}
       />
     </ChatCanvasContext>
@@ -440,4 +465,43 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("opens a compaction menu when clicking the Context row", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+  });
+  await updateClientSettings({ threadDetailsItems: { context: true } });
+  using _resetSettings = {
+    [Symbol.dispose]: () => {
+      __resetClientSettingsPersistenceForTests();
+    },
+  };
+  const onCompactNow = vi.fn();
+  const onCompactAndSend = vi.fn();
+
+  await using _screen = await render(
+    <Panel
+      fixture={fixture}
+      contextWindow={{
+        usedTokens: 227_000,
+        maxTokens: 258_000,
+        usedPercentage: 88,
+        updatedAt: "2026-12-14T17:00:00.000Z",
+      }}
+      contextCompaction={{ onCompactNow, onCompactAndSend }}
+    />,
+  );
+
+  const contextRow = page.getByRole("button", { name: /^Context:/ });
+  await contextRow.click();
+  await expect.element(page.getByRole("menuitem", { name: "Compact now" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Compact and send" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Compact and send" }).click();
+  expect(onCompactAndSend).toHaveBeenCalledTimes(1);
+
+  await contextRow.click();
+  await page.getByRole("menuitem", { name: "Compact now" }).click();
+  expect(onCompactNow).toHaveBeenCalledTimes(1);
 });

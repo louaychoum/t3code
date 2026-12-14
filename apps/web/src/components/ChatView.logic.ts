@@ -1509,6 +1509,8 @@ export function deriveTimelineWorking(input: {
   );
 }
 
+export type ComposerCompactOverride = "compact" | "skip";
+
 /** How a composer send dispatches: where it runs and whether it waits behind other work. */
 export function planComposerTurn(input: {
   readonly messageText: string;
@@ -1525,6 +1527,7 @@ export function planComposerTurn(input: {
   readonly isScratchProject: boolean;
   readonly resumeCompactionTokens: number | null;
   readonly keepFullHistory: boolean;
+  readonly compactOverride?: ComposerCompactOverride | undefined;
   readonly phase: SessionPhase;
   readonly dispatchMode: ComposerDispatchMode;
   /** The turn starts a new provider session, so it neither compacts first nor steers. */
@@ -1534,14 +1537,20 @@ export function planComposerTurn(input: {
     !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
   const shouldCreateWorktree =
     isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
-  // A stale Claude session compacts before this message so the turn does not re-read the
-  // old history. The message queues behind the /compact run, since steering into it is
+  const autoCompactBeforeSend = input.resumeCompactionTokens !== null && !input.keepFullHistory;
+  // Compact before this message when idle-return compaction applies or the user explicitly asked
+  // to compact and send. The message queues behind the /compact run, since steering into it is
   // rejected.
   const compactBeforeSend =
     !input.freshContext &&
-    input.resumeCompactionTokens !== null &&
-    !input.keepFullHistory &&
-    !COMPACT_COMMAND_PATTERN.test(input.messageText);
+    !COMPACT_COMMAND_PATTERN.test(input.messageText) &&
+    (input.compactOverride === "compact"
+      ? true
+      : input.compactOverride === "skip"
+        ? false
+        : autoCompactBeforeSend);
+  const compactBeforeSendIsIdleReturn =
+    compactBeforeSend && input.compactOverride !== "compact" && autoCompactBeforeSend;
   const dispatchMode =
     input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")
       ? "queue"
@@ -1562,6 +1571,7 @@ export function planComposerTurn(input: {
         : (input.activeThreadBranch ??
           (input.projectIsGitRepo === undefined && !input.isScratchProject ? undefined : null)),
     compactBeforeSend,
+    compactBeforeSendIsIdleReturn,
     turnDispatchMode:
       compactBeforeSend || (input.sendQueuesBehindSetup && dispatchMode !== "steer")
         ? ("queue" as const)

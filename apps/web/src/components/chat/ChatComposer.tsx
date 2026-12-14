@@ -112,7 +112,12 @@ import {
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
-import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
+import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
+import {
+  type ComposerCompactOverride,
+  deriveComposerSendState,
+  getAntigravitySendBlockReason,
+} from "../ChatView.logic";
 import { threadHasStarted } from "../../lib/chatThreadActions";
 import {
   dataTransferHasComposerMention,
@@ -423,6 +428,7 @@ export interface ChatComposerHandle {
   isVoiceInputActive: () => boolean;
   isCaretAtStart: () => boolean;
   compactContext: () => void;
+  compactAndSend: () => void;
   readSnapshot: () => {
     value: string;
     cursor: number;
@@ -527,6 +533,7 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
+  canCompactAndSend: boolean;
 
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
@@ -568,6 +575,15 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
+    directAnnotation?: {
+      annotation: PreviewAnnotationPayload;
+      image: ComposerImageAttachment | null;
+    },
+    detachedOverride?: {
+      readonly prompt: string;
+      readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
+    },
+    compactOverride?: ComposerCompactOverride,
   ) => void;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
@@ -582,6 +598,7 @@ export interface ChatComposerProps {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
     },
+    compactOverride?: ComposerCompactOverride,
   ) => void;
   onResume: () => void;
   onInterrupt: () => void;
@@ -735,6 +752,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabled,
+    canCompactAndSend,
     resolvedTheme,
     settings,
     keybindings,
@@ -2723,7 +2741,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      options?: { readonly afterDictation?: boolean },
+      options?: {
+        readonly afterDictation?: boolean;
+        readonly compactOverride?: ComposerCompactOverride;
+      },
     ) => void
   >(() => {});
   const submitComposer = (
@@ -2734,6 +2755,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly compactOverride?: ComposerCompactOverride;
     },
   ) => {
     if (voiceInputActive && !options?.afterDictation) {
@@ -2757,7 +2779,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+          submitComposerRef.current(dispatchMode, submissionIntent, {
+            afterDictation: true,
+            ...(options?.compactOverride ? { compactOverride: options.compactOverride } : {}),
+          });
           return;
         }
         if (
@@ -2778,24 +2803,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
-            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
-              prompt: transcribedText,
-              sendContext: {
-                ...capturedSendContext,
-                ...(latestDraft
-                  ? {
-                      images: latestDraft.images,
-                      files: latestDraft.files,
-                      terminalContexts: latestDraft.terminalContexts,
-                      previewAnnotations: latestDraft.previewAnnotations,
-                      reviewComments: latestDraft.reviewComments,
-                      threadContexts: latestDraft.threadContexts,
-                      environmentContexts: latestDraft.environmentContexts,
-                    }
-                  : {}),
+            capturedDetachedSend(
+              sendEvent,
+              resolvedDispatchMode,
+              submissionIntent,
+              undefined,
+              {
                 prompt: transcribedText,
+                sendContext: {
+                  ...capturedSendContext,
+                  ...(latestDraft
+                    ? {
+                        images: latestDraft.images,
+                        files: latestDraft.files,
+                        terminalContexts: latestDraft.terminalContexts,
+                        previewAnnotations: latestDraft.previewAnnotations,
+                        reviewComments: latestDraft.reviewComments,
+                        threadContexts: latestDraft.threadContexts,
+                        environmentContexts: latestDraft.environmentContexts,
+                      }
+                    : {}),
+                  prompt: transcribedText,
+                },
               },
-            });
+              options?.compactOverride,
+            );
             return true;
           },
         });
@@ -2818,7 +2850,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, submissionIntent))
+      submitAfterPreparingImages(() =>
+        submitComposerRef.current(
+          dispatchMode,
+          submissionIntent,
+          options?.compactOverride ? { compactOverride: options.compactOverride } : undefined,
+        ),
+      )
     ) {
       event?.preventDefault();
       return false;
@@ -2874,6 +2912,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               canSteer,
             }),
           submissionIntent,
+          undefined,
+          undefined,
+          options?.compactOverride,
         );
         return !providerInputRejectedRef.current;
       },
@@ -2992,6 +3033,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCompactContext();
   };
   const compactThreadContextStable = useStableCallback(compactThreadContext);
+  const composerCanCompactNow =
+    canOperateThread &&
+    !compactDisabled &&
+    !noProviderAvailable &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    phase !== "running" &&
+    !isSendBusy &&
+    Boolean(activeThreadId);
+  const composerCanCompactAndSend =
+    composerCanCompactNow && canCompactAndSend && !COMPACT_COMMAND_PATTERN.test(prompt);
+  const compactAndSend = () => {
+    if (!composerCanCompactAndSend) return;
+    submitComposer(undefined, "queue", "foreground", { compactOverride: "compact" });
+  };
+  const compactAndSendStable = useStableCallback(compactAndSend);
+  const sendWithoutCompacting = () => {
+    submitComposer(undefined, "auto", "foreground", { compactOverride: "skip" });
+  };
+  const sendWithoutCompactingStable = useStableCallback(sendWithoutCompacting);
   const expandMobileComposer = () => {
     if (composerBlurFrameRef.current !== null) {
       window.cancelAnimationFrame(composerBlurFrameRef.current);
@@ -4218,6 +4279,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
+      compactAndSend: compactAndSendStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
       isVoiceInputActive: () => voiceInputActive,
       isCaretAtStart: () => {
@@ -4408,6 +4470,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProvider,
       selectedProviderModels,
       compactThreadContextStable,
+      compactAndSendStable,
     ],
   );
 
@@ -4988,6 +5051,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+                    canCompactNow={composerCanCompactNow}
+                    canCompactAndSend={composerCanCompactAndSend}
+                    onCompactNow={compactThreadContextStable}
+                    onCompactAndSend={compactAndSendStable}
+                    onSendWithoutCompacting={sendWithoutCompactingStable}
                   >
                     {speechControls}
                     <VoiceInputSetup

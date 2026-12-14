@@ -186,3 +186,78 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   expect(onSend).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Send message" }).element()).toBe(send);
 });
+
+it("offers compact actions from the Send button context menu", async () => {
+  const props = setup();
+  const onCompactNow = vi.fn();
+  const onCompactAndSend = vi.fn();
+  const onSendWithoutCompacting = vi.fn();
+  const idleProps = {
+    ...props,
+    isRunning: false,
+    canInterrupt: false,
+    hasSendableContent: true,
+    canCompactNow: true,
+    canCompactAndSend: true,
+    onCompactNow,
+    onCompactAndSend,
+    onSendWithoutCompacting,
+  };
+
+  await using screen = await render(<ComposerPrimaryActions {...idleProps} />);
+  const sendButton = screen.getByRole("button", { name: "Submit message" }).element();
+  await act(() => {
+    sendButton.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 200,
+        clientY: 200,
+      }),
+    );
+  });
+  await expect.element(screen.getByRole("menuitem", { name: "Compact and send" })).toBeVisible();
+  await expect.element(screen.getByRole("menuitem", { name: "Compact now" })).toBeVisible();
+  await screen.getByRole("menuitem", { name: "Compact and send" }).click();
+  expect(onCompactAndSend).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(<ComposerPrimaryActions {...idleProps} hasSendableContent={false} />);
+  const disabledSendWrapper = screen
+    .getByRole("button", { name: "Submit message" })
+    .element().parentElement!;
+  await act(() => {
+    disabledSendWrapper.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 200,
+        clientY: 200,
+      }),
+    );
+  });
+  expect(screen.getByRole("menuitem", { name: "Compact and send" }).query()).toBeNull();
+  await screen.getByRole("menuitem", { name: "Compact now" }).click();
+  expect(onCompactNow).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(
+    <ComposerPrimaryActions
+      {...idleProps}
+      compactBeforeSendTokens={200_000}
+      keepFullHistory={false}
+    />,
+  );
+  const compactSendButton = screen.getByRole("button", { name: "Compact and send" }).element();
+  await act(() => {
+    compactSendButton.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 200,
+        clientY: 200,
+      }),
+    );
+  });
+  expect(screen.getByRole("menuitem", { name: "Compact and send" }).query()).toBeNull();
+  await screen.getByRole("menuitem", { name: "Send without compacting" }).click();
+  expect(onSendWithoutCompacting).toHaveBeenCalledTimes(1);
+});

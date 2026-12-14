@@ -705,6 +705,7 @@ describe("planComposerTurn", () => {
     for (const messageText of ["hello", "/compactfoo"]) {
       expect(planComposerTurn({ ...stale, messageText })).toMatchObject({
         compactBeforeSend: true,
+        compactBeforeSendIsIdleReturn: true,
         turnDispatchMode: "queue",
         shouldQueueBehindActiveRun: true,
       });
@@ -712,10 +713,63 @@ describe("planComposerTurn", () => {
     for (const messageText of ["/COMPACT", "/compact keep the API notes", "/compact\n  tests"]) {
       expect(planComposerTurn({ ...stale, messageText })).toMatchObject({
         compactBeforeSend: false,
+        compactBeforeSendIsIdleReturn: false,
         turnDispatchMode: "auto",
         shouldQueueBehindActiveRun: false,
       });
     }
+  });
+
+  it("supports explicit compact-and-send and skip-compaction overrides", () => {
+    expect(
+      planComposerTurn({
+        ...base,
+        isServerThread: true,
+        activeMessageCount: 2,
+        compactOverride: "compact",
+      }),
+    ).toMatchObject({
+      compactBeforeSend: true,
+      compactBeforeSendIsIdleReturn: false,
+      turnDispatchMode: "queue",
+      shouldQueueBehindActiveRun: true,
+    });
+    expect(
+      planComposerTurn({
+        ...base,
+        isServerThread: true,
+        activeMessageCount: 2,
+        messageText: "/compact",
+        compactOverride: "compact",
+      }),
+    ).toMatchObject({
+      compactBeforeSend: false,
+      compactBeforeSendIsIdleReturn: false,
+    });
+    expect(
+      planComposerTurn({
+        ...base,
+        isServerThread: true,
+        activeMessageCount: 2,
+        freshContext: true,
+        compactOverride: "compact",
+      }),
+    ).toMatchObject({
+      compactBeforeSend: false,
+      compactBeforeSendIsIdleReturn: false,
+    });
+    expect(
+      planComposerTurn({
+        ...base,
+        resumeCompactionTokens: 120_000,
+        compactOverride: "skip",
+      }),
+    ).toMatchObject({
+      compactBeforeSend: false,
+      compactBeforeSendIsIdleReturn: false,
+      turnDispatchMode: "auto",
+      shouldQueueBehindActiveRun: false,
+    });
   });
 
   it("queues behind a running turn only when asked to", () => {

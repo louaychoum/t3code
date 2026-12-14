@@ -20,7 +20,7 @@ import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, Minimize2Icon, TrendingUpIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -35,6 +35,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
@@ -336,8 +337,19 @@ function UsageAccessRow({
   );
 }
 
+export interface ThreadDetailsContextCompaction {
+  readonly onCompactNow: () => void;
+  readonly onCompactAndSend?: (() => void) | undefined;
+}
+
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+export function ThreadDetailsContext({
+  usage,
+  compaction,
+}: {
+  readonly usage: ContextWindowSnapshot;
+  readonly compaction?: ThreadDetailsContextCompaction | undefined;
+}) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -353,6 +365,9 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const m = useMessages();
   const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const isMenuOpen = menuOpen && compaction !== undefined;
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -373,6 +388,16 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               : usedTokens
           }
           ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
+          actionRef={compaction ? rowRef : undefined}
+          action={
+            compaction
+              ? {
+                  expanded: isMenuOpen,
+                  hint: gt`Click to compact`,
+                  onClick: () => setMenuOpen((open) => !open),
+                }
+              : undefined
+          }
           tooltip={
             <>
               <span className="text-foreground">
@@ -406,6 +431,32 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           }
         />
       </div>
+      {compaction ? (
+        <Menu open={isMenuOpen} onOpenChange={setMenuOpen}>
+          <MenuPopup anchor={rowRef} side="left" align="start" sideOffset={20} width="content">
+            <MenuItem
+              onClick={() => {
+                setMenuOpen(false);
+                compaction.onCompactNow();
+              }}
+            >
+              <Minimize2Icon aria-hidden="true" />
+              {gt`Compact now`}
+            </MenuItem>
+            {compaction.onCompactAndSend ? (
+              <MenuItem
+                onClick={() => {
+                  setMenuOpen(false);
+                  compaction.onCompactAndSend?.();
+                }}
+              >
+                <ArrowUpIcon aria-hidden="true" />
+                {gt`Compact and send`}
+              </MenuItem>
+            ) : null}
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </ThreadDetailsSection>
   );
 }
@@ -594,6 +645,8 @@ export function UsageRow({
   tooltip,
   muted = false,
   opensUsage = false,
+  actionRef,
+  action,
 }: {
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
@@ -608,15 +661,25 @@ export function UsageRow({
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
   readonly opensUsage?: boolean;
+  readonly actionRef?: RefObject<HTMLButtonElement | null> | undefined;
+  readonly action?:
+    | {
+        readonly expanded?: boolean;
+        readonly hint: string;
+        readonly onClick: () => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const descriptionId = useId();
+  const interactive = opensUsage || action !== undefined;
   const rowProps = {
     "aria-label": gt`${{ label }}: ${{ value: ariaValue }}`,
     "aria-describedby": description.length > 0 ? descriptionId : undefined,
     className: cn(
-      "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
-      opensUsage
+      "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 text-start outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
+      action?.expanded && "bg-black/[0.035] dark:bg-white/[0.08]",
+      interactive
         ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
         : "cursor-default",
     ),
@@ -627,6 +690,15 @@ export function UsageRow({
         render={
           opensUsage ? (
             <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
+          ) : action !== undefined ? (
+            <button
+              type="button"
+              ref={actionRef}
+              onClick={action.onClick}
+              aria-haspopup="menu"
+              aria-expanded={action.expanded}
+              {...rowProps}
+            />
           ) : (
             <div tabIndex={0} {...rowProps} />
           )
@@ -688,7 +760,11 @@ export function UsageRow({
       <TooltipPopup side="left" sideOffset={16}>
         <div className="flex flex-col gap-0.5">
           {tooltip}
-          {opensUsage ? <span className="text-muted-foreground">{gt`Open usage`}</span> : null}
+          {opensUsage ? (
+            <span className="text-muted-foreground">{gt`Open usage`}</span>
+          ) : action !== undefined ? (
+            <span className="text-muted-foreground">{action.hint}</span>
+          ) : null}
         </div>
       </TooltipPopup>
     </Tooltip>

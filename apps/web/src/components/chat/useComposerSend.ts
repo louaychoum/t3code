@@ -15,6 +15,7 @@ import {
   formatOutgoingPrompt,
   optimisticMessageAttachments,
   planComposerTurn,
+  type ComposerCompactOverride,
   deriveComposerSendTitle,
   snapshotComposerSend,
   withMessageContext,
@@ -462,6 +463,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
+    compactOverride?: ComposerCompactOverride,
   ) => {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
@@ -1078,6 +1080,7 @@ export function useComposerSend(input: ComposerSendInput) {
       missingWorktreeBaseBranch,
       baseBranchForWorktree,
       compactBeforeSend,
+      compactBeforeSendIsIdleReturn,
       turnDispatchMode,
       shouldQueueBehindActiveRun,
     } = planComposerTurn({
@@ -1093,6 +1096,7 @@ export function useComposerSend(input: ComposerSendInput) {
       isScratchProject: activeProjectIsScratch,
       resumeCompactionTokens,
       keepFullHistory,
+      compactOverride: isServerThread ? compactOverride : undefined,
       phase,
       dispatchMode,
       freshContext: freshArm !== undefined,
@@ -1596,7 +1600,7 @@ export function useComposerSend(input: ComposerSendInput) {
             role: "user",
             text: "/compact",
             attachments: [],
-            idleCompaction: "onReturn",
+            ...(compactBeforeSendIsIdleReturn ? { idleCompaction: "onReturn" as const } : {}),
           },
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,

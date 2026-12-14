@@ -77,6 +77,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  Minimize2Icon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -90,6 +91,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { useThreadCompactAction } from "./chat/activeThreadCompaction";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -924,6 +926,7 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
+  const compactActiveThreadContext = useThreadCompactAction(activeThreadKey);
   const previewPanelThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : activeDraftThread
@@ -1847,6 +1850,19 @@ function OpenCommandPaletteDialog(props: {
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openGuestShareDialog(threadRef);
+      },
+    });
+  }
+
+  if (activeThread !== null && compactActiveThreadContext !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:compact-context",
+      searchTerms: ["compact", "context", "summarize", "history", "tokens", "memory"],
+      title: gt`Compact context`,
+      icon: <Minimize2Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        compactActiveThreadContext();
       },
     });
   }

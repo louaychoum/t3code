@@ -229,6 +229,11 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   hideCompactToggle: boolean;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
+  canCompactNow?: boolean;
+  canCompactAndSend?: boolean;
+  onCompactNow?: () => void;
+  onCompactAndSend?: () => void;
+  onSendWithoutCompacting?: () => void;
 }) {
   return (
     <>
@@ -261,6 +266,13 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         hideCompactToggle={props.hideCompactToggle}
         keepFullHistory={props.keepFullHistory}
         onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+        canCompactNow={props.canCompactNow ?? false}
+        canCompactAndSend={props.canCompactAndSend ?? false}
+        {...(props.onCompactNow ? { onCompactNow: props.onCompactNow } : {})}
+        {...(props.onCompactAndSend ? { onCompactAndSend: props.onCompactAndSend } : {})}
+        {...(props.onSendWithoutCompacting
+          ? { onSendWithoutCompacting: props.onSendWithoutCompacting }
+          : {})}
       >
         {props.children}
       </ComposerPrimaryActions>

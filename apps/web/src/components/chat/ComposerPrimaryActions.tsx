@@ -8,6 +8,7 @@ import {
 } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  ArrowUpIcon,
   CheckIcon,
   ChevronLeftIcon,
   Minimize2Icon,
@@ -23,6 +24,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -72,6 +74,11 @@ interface ComposerPrimaryActionsProps {
   hideCompactToggle?: boolean;
   keepFullHistory?: boolean;
   onToggleKeepFullHistory?: () => void;
+  canCompactNow?: boolean;
+  canCompactAndSend?: boolean;
+  onCompactNow?: () => void;
+  onCompactAndSend?: () => void;
+  onSendWithoutCompacting?: () => void;
 }
 
 const formatPendingPrimaryActionLabel = (
@@ -278,11 +285,17 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   hideCompactToggle = false,
   keepFullHistory = false,
   onToggleKeepFullHistory,
+  canCompactNow = false,
+  canCompactAndSend = false,
+  onCompactNow,
+  onCompactAndSend,
+  onSendWithoutCompacting,
 }: ComposerPrimaryActionsProps) {
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [sendMenuPosition, setSendMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
@@ -451,6 +464,26 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+  const sendableReady =
+    hasSendableContent &&
+    !isBusyOrHeld &&
+    !isSendDisabled &&
+    !isEnvironmentUnavailable &&
+    !showResume &&
+    !isEditingQueuedMessage;
+  const canRunCompactAndSend =
+    canCompactAndSend && !compactsBeforeSend && sendableReady && onCompactAndSend !== undefined;
+  const canRunSendWithoutCompacting =
+    compactsBeforeSend && sendableReady && onSendWithoutCompacting !== undefined;
+  const canRunCompactNow =
+    canCompactNow &&
+    !isBusyOrHeld &&
+    !isEnvironmentUnavailable &&
+    !isEditingQueuedMessage &&
+    onCompactNow !== undefined;
+  const hasSendContextMenu =
+    canRunCompactAndSend || canRunSendWithoutCompacting || canRunCompactNow;
+  const sendMenuOpen = sendMenuPosition !== null && hasSendContextMenu;
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
@@ -508,10 +541,79 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   const submit = (
-    <Tooltip key="submit">
-      <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
-      <TooltipPopup>{submitTooltip}</TooltipPopup>
-    </Tooltip>
+    <>
+      <Tooltip key="submit">
+        <TooltipTrigger
+          render={
+            <span
+              className="inline-flex"
+              onContextMenu={(event) => {
+                if (!hasSendContextMenu) return;
+                event.preventDefault();
+                setSendMenuPosition({ x: event.clientX, y: event.clientY });
+              }}
+            />
+          }
+        >
+          {sendButton}
+        </TooltipTrigger>
+        <TooltipPopup>{submitTooltip}</TooltipPopup>
+      </Tooltip>
+      <Menu
+        open={sendMenuOpen}
+        onOpenChange={(open) => {
+          if (!open) setSendMenuPosition(null);
+        }}
+      >
+        <MenuPopup
+          anchor={
+            sendMenuPosition
+              ? {
+                  getBoundingClientRect: () =>
+                    new DOMRect(sendMenuPosition.x, sendMenuPosition.y, 0, 0),
+                }
+              : undefined
+          }
+          side="top"
+          align="end"
+          width="content"
+        >
+          {canRunCompactAndSend ? (
+            <MenuItem
+              onClick={() => {
+                setSendMenuPosition(null);
+                onCompactAndSend?.();
+              }}
+            >
+              <ArrowUpIcon aria-hidden="true" />
+              {gt`Compact and send`}
+            </MenuItem>
+          ) : null}
+          {canRunSendWithoutCompacting ? (
+            <MenuItem
+              onClick={() => {
+                setSendMenuPosition(null);
+                onSendWithoutCompacting?.();
+              }}
+            >
+              <ArrowUpIcon aria-hidden="true" />
+              {gt`Send without compacting`}
+            </MenuItem>
+          ) : null}
+          {canRunCompactNow ? (
+            <MenuItem
+              onClick={() => {
+                setSendMenuPosition(null);
+                onCompactNow?.();
+              }}
+            >
+              <Minimize2Icon aria-hidden="true" />
+              {gt`Compact now`}
+            </MenuItem>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+    </>
   );
   if (compactTokens === null || hideCompactToggle) {
     return withStopButton(

@@ -23195,5 +23195,9 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "a68d5d74846411f7": "Compact context",
+  "a09249b697e977e4": "Send without compacting",
+  "353f06a88a38cba6": "Compact now",
+  "80b9c4510ea601a9": "Click to compact"
 }
